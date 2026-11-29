@@ -6,8 +6,9 @@ model:
   id: go-tfrelay-pipeline-architecture
   title: go-tfrelay Versioned Pipeline Contracts
   description: >-
-    Architecture design for independent Source, Transform, and Sink contracts,
-    grounded in the main-branch RelayData v1 contract and the open XLSX sink PR.
+    Architecture design and agreed execution model for independent Source,
+    Transform, and Sink contracts, grounded in the main-branch RelayData v1
+    contract and the open XLSX sink PR.
   domain: go-tfrelay pipeline architecture
   profile: pipeline-contracts
 nodes:
@@ -88,12 +89,29 @@ nodes:
     level: system_requirement
     kind: normative_requirement
     statement: >-
-      This order requests architecture design documentation only. It excludes
+      The PR8 order recorded architecture design only and excluded
       implementation changes and YAML configuration redesign; existing PR #6
-      and PR #7 are not to be modified or merged.
+      and PR #7 remain out of scope and must not be modified or merged.
     attributes:
       norm: MUST
       scope: this design order
+  - id: REQ-EXECUTION-MODEL
+    level: system_requirement
+    kind: normative_requirement
+    statement: >-
+      terraform-relay starts all Sources concurrently, then projects their
+      outputs one at a time and concatenates them in configuration order, preserving
+      each Source's internal record order. It starts Transform processes in
+      configuration order as a serial stream and starts all Sinks concurrently.
+      The same sink-v1 byte stream is synchronously delivered to each Sink
+      using io.MultiWriter-equivalent blocking writes. The orchestrator adds no
+      independent queues or dedicated flow-control mechanism. Any plugin
+      abnormal exit fails the pipeline, stops and reaps remaining processes,
+      closes pipes to unblock I/O, and returns the failure. Sink owns artifact
+      behavior; the pipeline provides no global rollback or retry.
+    attributes:
+      norm: MUST
+      scope: process execution and stream topology
   - id: DEC-FRAMING
     level: system_design
     kind: design_choice
@@ -173,9 +191,10 @@ nodes:
         - ir_version is explicitly 1; missing or unsupported version is rejected
         - snapshot_kind is required with exact values planned or state; planned means resources Terraform plans to exist after apply without claiming apply ran, and state means resources returned from the selected state
         - Resource and Instance structure
-        - absolute Address is required per Instance; index_key is optional and preserves a canonical JSON scalar token
+        - absolute Address is required per Instance; index_key is optional and preserves a canonical JSON string or number token
         - provider is optional and emitted only when established by the input
         - missing attribute differs from known null and unknown
+        - sensitive_attributes preserves source JSON, including null and object shapes
         - every Value requires state known or unknown
         - known Value requires value, including when value is JSON null
         - unknown Value forbids value and omits type
@@ -340,6 +359,75 @@ nodes:
     attributes:
       responsibilities: [process-execution, abnormal-exit-propagation, common-boundary-conversion, source-sink-connection]
       prohibited_knowledge: [groupby-semantics, operator-specific-field-rules, individual-sink-semantics]
+  - id: DEC-EXECUTION-MODEL
+    level: system_design
+    kind: design_choice
+    statement: >-
+      Source commands are all started before Source results are consumed.
+      Results may complete in any order, but Source JSON is validated,
+      projected one Instance at a time, and concatenated in configuration
+      order. To avoid unbounded buffering, a later Source may block on its
+      stdout pipe while an earlier Source is consumed; this is ordinary pipe
+      backpressure. The complete current source-v1 document is retained only
+      while its framing, recursive duplicate keys, and complete JSON body are
+      validated and its RelayData semantics are projected; later Source
+      documents are not retained. Projected records stream directly through
+      the transform process pipes. Transforms are connected serially in
+      configuration order.
+      All Sink commands start concurrently and receive the same bytes through
+      synchronous io.MultiWriter-equivalent writes. A slow Sink therefore
+      blocks upstream delivery to all Sinks. No per-Sink queue, spool, or
+      separate rate controller is introduced. Empty source collections and
+      zero-record transform streams remain valid; the identity body mapping
+      still converts transform-v1 to sink-v1. Any Source, Transform, or Sink
+      nonzero exit, malformed/truncated frame, or I/O error cancels every
+      process, closes all relay-owned pipe ends to unblock blocked copies,
+      waits for process reaping, and fails the run. Sink-owned partial files
+      or other artifacts are not rolled back; no retry occurs.
+    attributes:
+      source_start: concurrent-all-before-consumption
+      source_projection: one-at-a-time-in-declared-configuration-order
+      source_buffering: one-current-source-document-for-complete-validation; no-later-source-retention
+      transform_buffering: one-current-jsonl-record-for-validation; no-combined-stream-buffer
+      transform: serial-declared-order-stream
+      sink_start: concurrent-all
+      sink_fanout: synchronous-io.MultiWriter-equivalent
+      backpressure: blocking-pipe-and-writer-I/O-only
+      abnormal_exit: fail-cancel-close-reap
+      artifact_semantics: sink-owned; no-global-rollback-or-retry
+      empty_stream: valid-through-transform-and-sink
+      counterexamples_checked: [source-completes-out-of-order, slow-earlier-source, slow-sink, early-sink-exit, transform-exits-before-consuming-input, zero-sources, zero-sinks, empty-source-jsonl, malformed-frame, duplicate-nested-key]
+  - id: DEC-LEGACY-PLUGIN-MIGRATION
+    level: system_design
+    kind: design_choice
+    statement: >-
+      Configuration keeps the existing plugins.source, plugins.transform, and
+      plugins.sink list structure and each plugin's id, command, args, dir, and
+      env fields. A plugin-level wire field selects contract-v1 (the default)
+      or legacy-relaydata-v1. Legacy mode is an explicit compatibility
+      boundary for existing RelayData plugins and is adapted only where
+      contract-specific semantics can be preserved without operator knowledge.
+      The repository's existing Terraform Source, groupby Transform, text
+      Sink, and nop Sink currently implement legacy unframed I/O and therefore
+      require explicit legacy selection until individually migrated. The
+      current legacy groupby Transform and text Sink retain legacy mode until
+      separately redesigned for transform-v1/sink-v1;
+      selecting them in contract-v1 mode is a clear incompatibility error.
+      No operator algorithm is added in this migration. New or external plugins
+      use framed contract-v1 by default. Mixed modes in one pipeline are
+      rejected unless an explicit lossless boundary adapter exists. Legacy
+      Source outputs are started concurrently and their Resource arrays are
+      merged in declared order by streaming one current Source document and
+      its Resources at a time into one RelayData envelope.
+    attributes:
+      configuration_shape: preserved-with-optional-plugin-wire-field
+      source_identity: configured-id-or-command-with-declared-ordinal
+      duplicate_source_identity: disambiguate-with-declared-ordinal
+      default_wire: contract-v1
+      legacy_wire: legacy-relaydata-v1-explicit-only
+      existing_groupby: legacy-only
+      existing_text_sink: legacy-only
+      migration_scope: shared-wire-and-orchestrator-required-adapters-only
   - id: DEC-SINK-V1
     level: system_design
     kind: design_choice
@@ -440,6 +528,12 @@ nodes:
       consistency where the contract can establish it.
     attributes:
       artifacts_per_contract: [json-schema, valid-fixtures, invalid-fixtures, compatibility-tests]
+      schema_artifacts:
+        source: internal/wire/schemas/source-v1.schema.json
+        transform: internal/wire/schemas/transform-v1.schema.json
+        sink: internal/wire/schemas/sink-v1.schema.json
+      fixture_root: testdata/contracts/v1
+      compatibility_test: internal/wire/compatibility_test.go; validates schema fixtures without importing terraform-relay orchestration
       body_validation: [reject-recursive-duplicate-object-keys-before-schema-validation-for-every-contract, source-json-document, every-transform-jsonl-record, every-sink-jsonl-record]
       protocol_validation: [required-headers, header-uniqueness, MIME-style-header-syntax, reject-header-folding, LF-only-header-and-body-physical-lines, reject-CRLF-and-bare-CR, blank-line-separator, UTF-8, record-delimiters, EOF, process-exit-status]
       required_counterexample_fixtures: [nested-duplicate-key-in-source-json, nested-duplicate-key-in-transform-jsonl, nested-duplicate-key-in-sink-jsonl, header-folding, CRLF-header-or-separator, bare-CR-physical-line, escaped-CR-and-LF-in-valid-JSON-string]
@@ -471,6 +565,10 @@ relations:
     from: DEC-ORCHESTRATOR
     type: depends_on
     to: REQ-ORCHESTRATION-BOUNDARY
+  - id: REL-EXECUTION-REQ
+    from: DEC-EXECUTION-MODEL
+    type: depends_on
+    to: REQ-EXECUTION-MODEL
   - id: REL-PR6-OBSERVATION
     from: OBS-PR6-INPUT
     type: supports
@@ -534,9 +632,10 @@ open_items:
     related_refs: [DEC-FRAMING, DEC-OPERATOR-CONTRACTS, DEC-ORCHESTRATOR]
   - id: OPEN-SCHEMA-IDENTITY
     statement: >-
-      Define schema URI, immutable revision and digest policy, and compatibility
-      negotiation for independently published source-v1, transform-v1, and
-      sink-v1 schemas.
+      Define immutable revision and digest policy and compatibility negotiation
+      for independently published source-v1, transform-v1, and sink-v1 schemas.
+      The v1 schema URIs and repository artifact paths are recorded in
+      DEC-VALIDATION-ARTIFACTS; they do not settle digest or negotiation policy.
     status: open
     related_refs: [REQ-INDEPENDENT-CONTRACTS, DEC-EXTENSIBILITY]
   - id: OPEN-PR6-REVIEW-DETAIL
@@ -556,11 +655,12 @@ open_items:
     related_refs: [DEC-OPERATOR-ALGEBRA]
   - id: OPEN-MULTI-SINK-FANOUT
     statement: >-
-      A later design MUST specify whether and how multiple Sinks each receive
-      all records, including fanout behavior, backpressure and buffering,
-      pipeline success criteria, treatment of partial outputs and artifact
-      commit conditions, and failure cancellation scope. The concrete methods
-      and policies remain open for that design.
-    status: deferred
-    related_refs: [DEC-ORCHESTRATOR, DEC-SINK-V1]
+      Resolved by DEC-EXECUTION-MODEL: all configured Sinks start concurrently
+      and receive identical sink-v1 bytes through synchronous blocking
+      io.MultiWriter-equivalent fanout; slow Sink backpressure is shared, no
+      independent per-Sink queues or flow controllers are added, any Sink
+      failure cancels and reaps the process graph, and Sink owns partial
+      artifacts without pipeline rollback or retry.
+    status: resolved
+    related_refs: [DEC-EXECUTION-MODEL, DEC-ORCHESTRATOR, DEC-SINK-V1]
 representation_gaps: []

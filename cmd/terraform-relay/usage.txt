@@ -4,3 +4,8 @@ Usage:
 Available Options:
   -h, --help     Show this message.
   --config PATH  The configuration file path.
+
+Each plugin uses wire: contract-v1 by default. Existing plugins that exchange
+unframed RelayData v1 must set wire: legacy-relaydata-v1 on every plugin in the
+pipeline. Contract-v1 plugins use the framed source-v1, transform-v1, or sink-v1
+protocol; legacy and contract-v1 plugins cannot be mixed in one pipeline.

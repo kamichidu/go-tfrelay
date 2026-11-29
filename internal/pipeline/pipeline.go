@@ -3,11 +3,8 @@ package pipeline
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
-	"strings"
 
-	"github.com/kamichidu/go-tfrelay"
 	"github.com/kamichidu/go-tfrelay/internal/config"
 )
 
@@ -18,48 +15,18 @@ type Pipeline struct {
 }
 
 func (p *Pipeline) Do(ctx context.Context) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	var r io.Reader
-	if len(p.Config.Plugins.Source) == 0 {
-		r = strings.NewReader(`{"ir_version":1,"snapshot_kind":"state","resources":[]}`)
-	}
-	for _, cfg := range p.Config.Plugins.Source {
-		r = p.mergeReader(r, cfg)
-	}
-	for _, cfg := range p.Config.Plugins.Transform {
-		r = p.wrapReader(r, cfg)
-	}
-
-	sink, sinkDone, err := p.doSink(ctx)
+	mode, err := pipelineWire(p.Config.Plugins)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = sink.Close() }()
+	if mode == "legacy-relaydata-v1" {
+		return p.doLegacy(ctx)
+	}
+	return p.doContract(ctx)
+}
 
-	var data tfrelay.RelayData
-	if err := decodeJSON(r, &data); err != nil {
-		return err
-	}
-	if data.IRVersion != 1 {
-		return fmt.Errorf("unsupported RelayData ir_version %d", data.IRVersion)
-	}
-	if data.SnapshotKind != "planned" && data.SnapshotKind != "state" {
-		return fmt.Errorf("unsupported RelayData snapshot_kind %q", data.SnapshotKind)
-	}
-	if err := encodeJSON(sink, &data); err != nil {
-		return err
-	}
-	if err := sink.Close(); err != nil {
-		return err
-	}
-	select {
-	case <-sinkDone:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+func (p *Pipeline) doLegacy(ctx context.Context) error {
+	return p.doLegacyConcurrent(ctx)
 }
 
 func decodeJSON(r io.Reader, v any) error {

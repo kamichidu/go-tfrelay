@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -24,6 +25,8 @@ type RelayPluginsConfig struct {
 }
 
 type RelayPluginConfig struct {
+	Wire string `yaml:"wire"`
+
 	ID string `yaml:"id"`
 
 	Command string `yaml:"command"`
@@ -33,6 +36,13 @@ type RelayPluginConfig struct {
 	Dir string `yaml:"dir"`
 
 	Env map[string]string `yaml:"env"`
+}
+
+func (v RelayPluginConfig) GetWire() string {
+	if v.Wire == "" {
+		return "contract-v1"
+	}
+	return v.Wire
 }
 
 func (v *RelayPluginConfig) GetID() string {
@@ -62,6 +72,11 @@ func LoadRelayConfig(name string) (*RelayConfig, error) {
 	}
 	if out.TimeoutDuration == 0 {
 		out.TimeoutDuration = 5 * time.Minute
+	}
+	for i, plugin := range append(append(append([]RelayPluginConfig{}, out.Plugins.Source...), out.Plugins.Transform...), out.Plugins.Sink...) {
+		if plugin.GetWire() != "contract-v1" && plugin.GetWire() != "legacy-relaydata-v1" {
+			return nil, fmt.Errorf("unsupported plugin wire mode %q (plugin index %d)", plugin.GetWire(), i)
+		}
 	}
 	return &out, nil
 }
