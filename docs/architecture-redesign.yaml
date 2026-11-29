@@ -238,7 +238,7 @@ nodes:
         exact_lossless_mapping:
           resource_fields: repeated in each record emitted for that Resource's Instances
           metadata:
-            source: non-empty opaque UTF-8 string identifying the originating Source instance, unique within the synthesized combined stream; assignment is delegated to the future configuration design
+            source: non-empty UTF-8 string formed from the configured plugin ID (or command when ID is absent) plus declared ordinal; unique within the synthesized combined stream
             snapshot_kind: exact planned|state value copied from source-v1
           data:
             resource:
@@ -310,7 +310,7 @@ nodes:
       alternatives:
         - inline provenance and grouping fields in data; simplest shape, but risks collisions and makes projection schemas carry control data
         - side channel keyed by record ordinal; keeps payload clean, but complicates streaming, reordering, and aggregation provenance
-      decision_status: metadata-data-envelope-selected; source identity encoding is a non-empty opaque UTF-8 string unique within the synthesized combined stream; assignment is delegated to future configuration design; aggregation provenance remains open
+      decision_status: metadata-data-envelope-selected; source identity is configured plugin ID (or command fallback) plus declared ordinal and is unique within the synthesized combined stream; only aggregation provenance remains open
       alternatives_status: inline-control-fields-and-ordinal-sidechannel-are-alternatives-not-selected-for-v1
   - id: DEC-SOURCE-COMPOSITION
     level: system_design
@@ -598,15 +598,14 @@ observations:
 open_items:
   - id: OPEN-METADATA-SHAPE
     statement: >-
-      Define the configuration mechanism that assigns each Source instance a
-      non-empty opaque UTF-8 identity unique within the synthesized combined
-      stream, and define the provenance rule when an operator aggregates or
-      combines records. The identity representation, uniqueness scope, the
-      initial metadata.source and metadata.snapshot_kind fields, and the
-      transform-v1 metadata/data object envelope are selected; this item does
-      not reopen those contract requirements.
+      Define the provenance rule when an operator aggregates or combines
+      records. Initial Source identity assignment is selected as the configured
+      plugin ID, or command when ID is absent, suffixed with the declared
+      ordinal to ensure uniqueness within the synthesized stream. Initial
+      metadata.source and metadata.snapshot_kind fields and the transform-v1
+      metadata/data object envelope remain selected.
     status: open
-    related_refs: [DEC-METADATA-ENVELOPE, DEC-TRANSFORM-V1]
+    related_refs: [DEC-METADATA-ENVELOPE, DEC-TRANSFORM-V1, DEC-EXECUTION-MODEL]
   - id: OPEN-OPERATOR-DETAILS
     statement: >-
       Specify per-operator field/type schemas, null and unknown behavior,
