@@ -5,13 +5,16 @@ plugins:
   source:
     # Uses the selected Terraform workspace and backend configuration as-is.
     - command: tfrelay-source-terraform-show
+      wire: legacy-relaydata-v1
       args: [-plan, -planfile=.terraform-relay.tfplan]
   transform:
     # grouping resources by resource.type
     - command: tfrelay-transform-groupby
+      wire: legacy-relaydata-v1
   sink:
     # generate asciidoc
     - command: tfrelay-sink-text
+      wire: legacy-relaydata-v1
       env:
         TFRELAY_SINK_TEXT_OUTPUT: _dist/index.adoc
         TFRELAY_SINK_TEXT_TEMPLATE: |

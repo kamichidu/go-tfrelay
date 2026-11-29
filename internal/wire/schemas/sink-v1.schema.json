@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kamichidu/go-tfrelay/contracts/sink-v1.schema.json",
+  "title": "terraform-relay sink-v1 JSONL record",
+  "type": "object",
+  "required": ["metadata", "data"],
+  "properties": {"metadata": {"type": "object"}, "data": {"type": "object"}},
+  "additionalProperties": false
+}

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kamichidu/go-tfrelay/contracts/source-v1.schema.json",
+  "title": "terraform-relay source-v1 body",
+  "type": "object",
+  "required": ["ir_version", "snapshot_kind", "resources"],
+  "properties": {
+    "ir_version": {"const": 1},
+    "snapshot_kind": {"enum": ["planned", "state"]},
+    "resources": {"type": "array", "items": {"$ref": "#/$defs/resource"}}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "resource": {
+      "type": "object", "required": ["type", "name", "instances"],
+      "properties": {
+        "type": {"type": "string", "minLength": 1},
+        "name": {"type": "string", "minLength": 1},
+        "provider": {"type": "string"},
+        "instances": {"type": "array", "items": {"$ref": "#/$defs/instance"}}
+      }, "additionalProperties": false
+    },
+    "instance": {
+      "type": "object", "required": ["address", "attributes", "sensitive_attributes"],
+      "properties": {
+        "address": {"type": "string", "minLength": 1},
+        "index_key": {"type": ["string", "number"]},
+        "attributes": {"type": "object", "additionalProperties": {"$ref": "#/$defs/value"}},
+        "sensitive_attributes": {"type": ["object", "null"]}
+      }, "additionalProperties": false
+    },
+    "value": {
+      "oneOf": [
+        {"type": "object", "required": ["state", "value"], "properties": {"state": {"const": "known"}, "type": {"enum": ["null", "boolean", "number", "string", "object", "array"]}, "sensitive": {"type": "boolean"}, "value": {}}, "allOf": [
+          {"if": {"properties": {"type": {"const": "null"}}, "required": ["type"]}, "then": {"properties": {"value": {"type": "null"}}}},
+          {"if": {"properties": {"type": {"const": "boolean"}}, "required": ["type"]}, "then": {"properties": {"value": {"type": "boolean"}}}},
+          {"if": {"properties": {"type": {"const": "number"}}, "required": ["type"]}, "then": {"properties": {"value": {"type": "number"}}}},
+          {"if": {"properties": {"type": {"const": "string"}}, "required": ["type"]}, "then": {"properties": {"value": {"type": "string"}}}},
+          {"if": {"properties": {"type": {"const": "object"}}, "required": ["type"]}, "then": {"properties": {"value": {"type": "object", "additionalProperties": {"$ref": "#/$defs/value"}}}}},
+          {"if": {"properties": {"type": {"const": "array"}}, "required": ["type"]}, "then": {"properties": {"value": {"type": "array", "items": {"$ref": "#/$defs/value"}}}}},
+          {"if": {"properties": {"value": {"type": "object"}}, "required": ["value"]}, "then": {"properties": {"value": {"additionalProperties": {"$ref": "#/$defs/value"}}}}},
+          {"if": {"properties": {"value": {"type": "array"}}, "required": ["value"]}, "then": {"properties": {"value": {"items": {"$ref": "#/$defs/value"}}}}}
+        ], "additionalProperties": false},
+        {"type": "object", "required": ["state"], "properties": {"state": {"const": "unknown"}, "sensitive": {"type": "boolean"}}, "additionalProperties": false}
+      ]
+    }
+  }
+}

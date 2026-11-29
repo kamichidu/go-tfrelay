@@ -1,0 +1,1 @@
+{"ir_version":1,"snapshot_kind":"planned","resources":[{"type":"example","name":"item","instances":[{"address":"example.item","index_key":true,"attributes":{"broken":{"state":"known"}},"sensitive_attributes":{}}]}]}
